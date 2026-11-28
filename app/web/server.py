@@ -31,7 +31,9 @@ def home():
 @app.get("/api/config")
 def list_config():
     config = Config()
-    return config.get_config()
+    # 上报实际生效的配置：缺 Key 时 build_client 已降级为 mock，
+    # 若仍报 openai，前端会把"规则模拟"误显示成真实模型
+    return config.get_config_effective()
 
 @app.get("/api/items")
 def list_items(q: str = "", category: str = "", tag: str = "", limit: int = 200):

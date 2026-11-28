@@ -381,7 +381,10 @@
   function loadConfig() {
     fetch("/api/config").then(function (r) { return r.json(); }).then(function (cfg) {
       var llm = (cfg && cfg.llm) || {};
-      if (llm.provider === "mock") {
+      if (llm.degraded === true) {
+        el.footModel.textContent =
+          "模型 " + (llm.model || "mock") + " · 缺 Key 已降级为规则模拟";
+      } else if (llm.provider === "mock") {
         el.footModel.textContent = "模型 " + (llm.model || "mock") + " · 规则模拟";
       } else if (llm.model) {
         el.footModel.textContent = "模型 " + llm.model;

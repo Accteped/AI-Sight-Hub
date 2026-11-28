@@ -176,12 +176,31 @@ class OllamaClient(LLMClient):
         pass
 
 def build_client(CONFIG):
-    provider = CONFIG.LLM_PROVIDER
-    if provider == 'mock':
+    """按配置构造模型客户端，缺 Key 时自动降级到 Mock。
+
+    降级规则由 CONFIG.resolve_provider() 统一给出，避免两处判断不一致：
+      openai 且有 Key   -> OpenAICompatClient
+      openai 但无 Key   -> MockClient（打印警告）
+      mock              -> MockClient
+      ollama            -> OllamaClient
+      其他              -> ValueError
+
+    降级发生在构造阶段，服务因此能正常启动；
+    /api/config 通过 get_config_effective() 如实上报降级结果。
+    """
+    actual, degraded = CONFIG.resolve_provider()
+
+    if degraded:
+        print('[警告] LLM_PROVIDER=openai 但未配置 LLM_API_KEY，'
+              '已自动降级为本地规则模拟（MockClient）。'
+              '摘要与标签质量会明显下降；如需真实分析请填写 .env 中的 LLM_API_KEY。')
+
+    if actual == 'mock':
         return MockClient()
-    elif provider == 'openai':
+    if actual == 'openai':
         return OpenAICompatClient(config=CONFIG)
-    elif provider == 'ollama':
+    if actual == 'ollama':
         return OllamaClient(config=CONFIG)
-    else:
-        raise ValueError('不存在该配置的模型')
+
+    raise ValueError(f'不存在该配置的模型：{CONFIG.LLM_PROVIDER!r}')
+

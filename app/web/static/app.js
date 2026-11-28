@@ -630,21 +630,32 @@
       el.modelName.textContent = llm.model || "未知模型";
 
       var isMock = llm.provider === "mock";
+      var degraded = llm.degraded === true;
       var noKey = llm.has_key === false;
 
-      // 状态点：真实模型=绿、mock=黄、缺 Key=红
+      // 状态点：真实模型=绿、mock/缺 Key=黄
       el.modelDot.dataset.live = (!isMock && !noKey) ? "true" : "false";
       el.modelDot.dataset.warn = (isMock || noKey) ? "true" : "false";
 
-      if (isMock) {
+      if (degraded) {
+        // 配置了真实模型但缺 Key，已自动降级 —— 必须说清楚
+        el.modelProvider.textContent = "缺 Key，已降级为规则模拟";
+        el.modelProvider.dataset.mock = "true";
+        el.modelProvider.title =
+          "LLM_PROVIDER=" + (llm.requested_provider || "openai") +
+          " 但未配置 LLM_API_KEY，已自动降级。填写 .env 后重启即可恢复。";
+      } else if (isMock) {
         el.modelProvider.textContent = "规则模拟";
         el.modelProvider.dataset.mock = "true";
+        el.modelProvider.title = "显式配置 LLM_PROVIDER=mock，摘要与标签由本地规则生成";
       } else if (noKey) {
         el.modelProvider.textContent = "未配置 Key";
         el.modelProvider.dataset.mock = "true";
+        el.modelProvider.title = "未配置 LLM_API_KEY";
       } else {
         el.modelProvider.textContent = "真实模型";
         el.modelProvider.dataset.mock = "false";
+        el.modelProvider.title = "正在调用真实模型 API";
       }
       el.modelName.title = "provider: " + (llm.provider || "?");
     }).catch(function () {
