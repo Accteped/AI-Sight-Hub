@@ -158,24 +158,168 @@
     return hits >= 2;
   }
 
+  /* ── 纯文本结构推断 ───────────────────────────────────
+     网页正文抽取出来的内容通常没有 Markdown 语法，
+     直接按原文排版会变成一整块没有层次的文字。
+     这里根据行的形态推断标题层级，再交给 marked 渲染。
+     ─────────────────────────────────────────────────── */
+
+  // 行尾标点：有这些说明是一个完整句子，不是标题
+  var SENTENCE_END = /[。！？；，、,;!?：:…]$/;
+
+  // 序号前缀：一、 二、 1. 1.1 1.1.1 （1） (1) ① etc
+  var ORDERED_PATTERNS = [
+    { re: /^[一二三四五六七八九十百]+\s*[、.．]/, level: 2 },
+    { re: /^[（(][一二三四五六七八九十]+[)）]\s*/, level: 3 },
+    { re: /^\d+\.\d+\.\d+\s+/, level: 4 },
+    { re: /^\d+\.\d+\s+/, level: 3 },
+    { re: /^\d+\.\s+/, level: 2 },
+    { re: /^[（(]\d+[)）]\s*/, level: 3 },
+    { re: /^[①②③④⑤⑥⑦⑧⑨⑩]\s*/, level: 3 }
+  ];
+
+  // 整行是否像标记语法（代码、公式、链接、列表）
+  function isMarkupLine(line) {
+    return /^\s*([-*+>|]|\d+\.)\s/.test(line) ||
+           /^#{1,6}\s/.test(line) ||
+           line.indexOf("```") === 0 ||
+           /\$\$/.test(line);
+  }
+
+  // 判定一个短行属于几级标题；返回 0 表示不是标题
+  function classifyHeading(line, nextBlank, isFirst) {
+    var s = line.trim();
+    if (!s) { return 0; }
+    if (s.length > 40) { return 0; }                 // 太长不像标题
+    if (SENTENCE_END.test(s)) { return 0; }          // 以句末标点结尾，是句子
+    if (isMarkupLine(s)) { return 0; }               // 本身是标记语法
+
+    // 1) 显式序号
+    for (var i = 0; i < ORDERED_PATTERNS.length; i++) {
+      if (ORDERED_PATTERNS[i].re.test(s)) {
+        return ORDERED_PATTERNS[i].level;
+      }
+    }
+
+    // 2) 副标题：用 | 或 —— 分隔的短行
+    if (/^[^|]{2,30}[|｜]/.test(s)) { return 2; }
+
+    // 3) 冒号结尾的引导句，如「核心特性：」
+    if (/[：:]$/.test(s) && s.length <= 30) { return 3; }
+
+    // 4) 无标点的短行：靠长度与上下文判断
+    //    首行且很短、后面紧跟空行 → 最可能是文章主标题
+    if (s.length <= 30) {
+      if (isFirst && s.length <= 25) { return 1; }
+      if (nextBlank) { return 2; }
+    }
+
+    return 0;
+  }
+
+  // 把无 Markdown 语法的纯文本推断成带标题的 Markdown
+  function inferStructure(text) {
+    var lines = text.split(/\r?\n/);
+    var out = [];
+    var seenContent = false;
+    var para = [];                    // 当前段落缓冲区
+
+    function flushPara() {
+      if (!para.length) { return; }
+      // 中文行之间不加空格，英文单词之间补空格
+      var buf = para[0];
+      for (var k = 1; k < para.length; k++) {
+        var piece = para[k];
+        var needSpace = /[A-Za-z0-9]$/.test(buf) && /^[A-Za-z0-9]/.test(piece);
+        buf += (needSpace ? " " : "") + piece;
+      }
+      out.push(buf);
+      out.push("");
+      para = [];
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var raw = lines[i];
+      var s = raw.trim();
+
+      // 空行 = 段落边界
+      if (!s) {
+        flushPara();
+        if (out.length && out[out.length - 1] !== "") { out.push(""); }
+        continue;
+      }
+
+      // 代码块：原样保留
+      if (s.indexOf("```") === 0) {
+        flushPara();
+        out.push(s);
+        i++;
+        while (i < lines.length && lines[i].trim().indexOf("```") !== 0) {
+          out.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) { out.push(lines[i].trim()); }
+        out.push("");
+        seenContent = true;
+        continue;
+      }
+
+      // 已是 Markdown 语法（列表、引用等）
+      if (isMarkupLine(s)) {
+        flushPara();
+        out.push(s);
+        seenContent = true;
+        continue;
+      }
+
+      var nextBlank = (i + 1 >= lines.length) || !lines[i + 1].trim();
+      var level = classifyHeading(s, nextBlank, !seenContent);
+
+      // 命中标题：结束当前段落，输出标题
+      if (level > 0) {
+        flushPara();
+        if (out.length && out[out.length - 1] !== "") { out.push(""); }
+        out.push(new Array(level + 1).join("#") + " " + s);
+        out.push("");
+        seenContent = true;
+        continue;
+      }
+
+      // 正文行：累积到段落缓冲里。
+      // 连续的短行会合并成一段（网页抽取常见的一句一行），
+      // 遇到明显的新句群（以句末标点结尾且不短）则收束成段。
+      para.push(s);
+      seenContent = true;
+
+      var endsSentence = /[。！？；.!?;]$/.test(s);
+      var isLong = s.length >= 40;
+      if (isLong && endsSentence) { flushPara(); }
+    }
+
+    flushPara();
+    return out.join("\n");
+  }
+
   function renderMarkdown(text) {
-    if (typeof marked === "undefined" || !looksLikeMarkdown(text)) {
-      // 库缺失或内容本身不是 Markdown：按纯文本保留换行与缩进，
-      // 公式仍然单独排版
+    if (typeof marked === "undefined") {
+      // 库缺失时降级为纯文本，保留换行
       el.content.classList.add("is-plain");
       el.content.textContent = text;
       renderMath();
       return;
     }
 
-    el.content.classList.remove("is-plain");
+    el.content.classList.remove("is-plain", "is-raw");
 
-    el.content.classList.remove("is-raw");
+    // 双层渲染：
+    //  - 内容本身含 Markdown 语法 → 直接交给 marked
+    //  - 内容是纯文本（网页抽取结果）→ 先推断标题层级，再交给 marked
+    var source = looksLikeMarkdown(text) ? text : inferStructure(text);
 
     // 关键：先把块级公式 $$...$$ 抽出来占位。
     // marked 会把公式内部的换行转成 <br>，KaTeX 就认不出定界符了。
     var blocks = [];
-    var protectedText = text.replace(/\$\$([\s\S]+?)\$\$/g, function (_, body) {
+    var protectedText = source.replace(/\$\$([\s\S]+?)\$\$/g, function (_, body) {
       blocks.push(body);
       return "\n\nMATHBLOCK" + (blocks.length - 1) + "\n\n";
     });
