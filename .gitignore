@@ -7,3 +7,7 @@ __pycache__/
 data/
 .pytest_cache/
 *.egg-info/
+
+# skills CLI 生成物：记录的是外部技能仓库的拉取状态，与本项目无关
+.agents/
+skills-lock.json
